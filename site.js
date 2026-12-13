@@ -145,83 +145,34 @@
     });
   });
 
+
   // 5. Visual effects only. Nothing above depends on this.
-  //    Builds a decorative background scene and moves it with transform only (no repaints).
-  //    Pointer values go only to the few elements that use them, never to the whole page,
-  //    and every loop stops as soon as things come to rest.
+  //    a) Loads the realistic 3D chessboard (/js/board3d.js) after the page has finished loading.
+  //    b) Pointer light, hero parallax, card tilt and magnetic buttons: transform-only,
+  //       values go only to the elements that use them, and the loop stops when things settle.
   var calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var fine = window.matchMedia && matchMedia("(pointer: fine)").matches;
-  var make = function (cls, parent, tag) {
-    var el = d.createElement(tag || "div");
-    el.className = cls;
-    (parent || d.body).appendChild(el);
-    return el;
-  };
 
-  // The 3D chessboard behind the site: frame, squares, gloss and all 32 pieces.
-  var scene = make("fx-scene");
-  scene.setAttribute("aria-hidden", "true");
-  var stage = make("fx-stage", scene);
-  var board = make("fx-board", stage);
-  ["s-n", "s-s", "s-w", "s-e"].forEach(function (s) { make("fx-side " + s, board); });
-  make("fx-bshadow", board);
-  var squares = make("fx-squares", board);
-  var gloss = make("", make("fx-gloss", board), "i");
-  var pieces = [], at = {};
-  var addPiece = function (color, kind, sq) {
-    var el = make("fx-pc fx-" + color + " fx-" + kind, squares);
-    make("fx-fig", el);
-    var p = { el: el, home: sq, sq: sq, x: 0, y: 0, z: 0, anim: null };
-    p.x = sq.charCodeAt(0) - 97; p.y = 8 - +sq[1];
-    pieces.push(p); at[sq] = p;
+  var startBoard = function () {
+    import("/js/board3d.js").then(function (m) { m.start({ calm: calm }); }).catch(function () {});
   };
-  "rnbqkbnr".split("").forEach(function (k, i) {
-    var file = String.fromCharCode(97 + i), kind = k === "b" ? "bp" : k;
-    addPiece("w", kind, file + "1"); addPiece("w", "p", file + "2");
-    addPiece("b", kind, file + "8"); addPiece("b", "p", file + "7");
-  });
-
-  // A real opening (Italian Game), played on a loop. Castling moves two pieces at once.
-  var game = ["e2e4", "e7e5", "g1f3", "b8c6", "f1c4", "f8c5", "c2c3", "g8f6", "d2d3", "d7d6", "e1g1 h1f1", "e8g8 h8f8"];
-  var step = 0, nextAt = 2600, sqSize = 60;
-  var glide = function (p, to, now, dur, hop) {
-    p.anim = { fx: p.x, fy: p.y, tx: to.charCodeAt(0) - 97, ty: 8 - +to[1], t0: now, dur: dur, hop: hop };
-    p.sq = to;
+  var whenIdle = function () {
+    if ("requestIdleCallback" in window) requestIdleCallback(startBoard, { timeout: 1200 });
+    else setTimeout(startBoard, 200);
   };
-  var playNext = function (now) {
-    if (step < game.length) {
-      game[step].split(" ").forEach(function (mv) {
-        var p = at[mv.slice(0, 2)];
-        if (!p) return;
-        delete at[mv.slice(0, 2)]; at[mv.slice(2)] = p;
-        glide(p, mv.slice(2), now, 900, true);
-      });
-      step++;
-      nextAt = now + (step < game.length ? 1700 : 4500);
-    } else {
-      at = {};
-      pieces.forEach(function (p) { at[p.home] = p; if (p.sq !== p.home) glide(p, p.home, now, 1400, false); });
-      step = 0; nextAt = now + 3000;
-    }
-  };
-  var ease = function (t) { return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
-
-  // Reduced motion: draw the board once, still.
-  if (calm) {
-    board.style.transform = "translate3d(-50%,-50%,0) rotateX(56deg) rotateZ(20deg)";
-    pieces.forEach(function (p) {
-      p.el.style.transform = "translate3d(" + p.x * 100 + "%," + p.y * 100 + "%,0) rotateZ(-20deg)";
-    });
-  }
+  if (d.readyState === "complete") whenIdle();
+  else addEventListener("load", whenIdle);
 
   if (!calm) {
     var root = d.documentElement, raf = window.requestAnimationFrame.bind(window);
-    var mx = 0, my = 0, cx = 0, cy = 0, sy = scrollY, px = -999, py = -999, gx = -999, gy = -999, hx = 9, hy = 9, frame = 0;
-    var glow = fine ? make("fx-glow") : null;
-    if (glow) glow.setAttribute("aria-hidden", "true");
-    var measure = function () { sqSize = board.offsetWidth * 0.88 / 8; };
-    measure();
-    addEventListener("resize", measure, { passive: true });
+    var mx = 0, my = 0, cx = 0, cy = 0, px = -999, py = -999, gx = -999, gy = -999, frame = 0;
+    var glow = null;
+    if (fine) {
+      glow = d.createElement("div");
+      glow.className = "fx-glow";
+      glow.setAttribute("aria-hidden", "true");
+      d.body.appendChild(glow);
+    }
 
     // Heroes get --mx / --my only while they are on screen.
     var heroes = [].slice.call(d.querySelectorAll(".hero, .page-head"));
@@ -230,49 +181,21 @@
       new IntersectionObserver(function (en) { heroOn = en[0].isIntersecting; }).observe(heroes[0]);
     }
 
-    // Runs every frame while the tab is visible: the board turns slowly like a turntable.
-    // Only transforms change, so the browser just re-composites layers.
-    var render = function (now) {
+    var render = function () {
       frame = 0;
-      now = now || performance.now();
-      cx += (mx - cx) * 0.06; cy += (my - cy) * 0.06;
-      var spin = now * 0.004 + sy * 0.03 + cx * 14;
-      var tilt = 56 + cy * 6 + Math.sin(now / 4000) * 2;
-      var lift = -sy * 0.06 + Math.sin(now / 3000) * 6;
-      board.style.transform = "translate3d(-50%,calc(-50% + " + lift.toFixed(1) + "px),0) rotateX(" + tilt.toFixed(2) + "deg) rotateZ(" + spin.toFixed(2) + "deg)";
-      gloss.style.transform = "translate3d(" + (cx * 30 - Math.sin(spin * Math.PI / 180) * 25).toFixed(1) + "%," + (cy * 30 - Math.cos(spin * Math.PI / 180) * 25).toFixed(1) + "%,0)";
-
-      if (now >= nextAt) playNext(now);
-      var face = " rotateZ(" + (-spin).toFixed(2) + "deg)";
-      pieces.forEach(function (p) {
-        var a = p.anim;
-        if (a) {
-          var t = Math.min(1, (now - a.t0) / a.dur), e = ease(t);
-          p.x = a.fx + (a.tx - a.fx) * e; p.y = a.fy + (a.ty - a.fy) * e;
-          p.z = a.hop ? Math.sin(t * Math.PI) * sqSize * 0.9 : 0;
-          if (t >= 1) { p.anim = null; p.z = 0; }
-        }
-        p.el.style.transform = "translate3d(" + (p.x * 100).toFixed(2) + "%," + (p.y * 100).toFixed(2) + "%," + p.z.toFixed(1) + "px)" + face;
+      cx += (mx - cx) * 0.09; cy += (my - cy) * 0.09;
+      if (heroOn) heroes.forEach(function (h) {
+        h.style.setProperty("--mx", cx.toFixed(3));
+        h.style.setProperty("--my", cy.toFixed(3));
       });
-
-      // Heroes only update when the pointer actually moved them (saves style work every frame).
-      if (heroOn && Math.abs(cx - hx) + Math.abs(cy - hy) > 0.002) {
-        hx = cx; hy = cy;
-        heroes.forEach(function (h) {
-          h.style.setProperty("--mx", cx.toFixed(3));
-          h.style.setProperty("--my", cy.toFixed(3));
-        });
-      }
       if (glow) {
         gx += (px - gx) * 0.2; gy += (py - gy) * 0.2;
         glow.style.transform = "translate3d(" + (gx - 300).toFixed(0) + "px," + (gy - 300).toFixed(0) + "px,0)";
       }
-      frame = raf(render);
+      var moving = Math.abs(mx - cx) + Math.abs(my - cy) > 0.002 || (glow && Math.abs(px - gx) + Math.abs(py - gy) > 0.5);
+      if (moving) frame = raf(render);
     };
     var kick = function () { if (!frame) frame = raf(render); };
-    kick();
-
-    addEventListener("scroll", function () { sy = scrollY; kick(); }, { passive: true });
 
     if (fine) {
       d.addEventListener("pointermove", function (e) {
@@ -287,7 +210,6 @@
       });
 
       // Cards tilt toward the pointer and catch a moving highlight. Forms stay still.
-      // One update per frame per card, at most.
       d.querySelectorAll(".card:not(.form), .stat, .timeline li").forEach(function (c) {
         var ev = null, busy = false;
         var paint = function () {
@@ -318,15 +240,6 @@
         b.addEventListener("pointermove", function (e) { ev = e; queue(); }, { passive: true });
         b.addEventListener("pointerleave", function () { ev = null; queue(); });
       });
-    } else if ("DeviceOrientationEvent" in window) {
-      // Phones: tilting the phone moves the scene a little (where the browser allows it).
-      addEventListener("deviceorientation", function (e) {
-        if (e.gamma == null) return;
-        var nx = Math.max(-1, Math.min(1, e.gamma / 30)), ny = Math.max(-1, Math.min(1, (e.beta - 45) / 30));
-        if (Math.abs(nx - mx) + Math.abs(ny - my) < 0.02) return;
-        mx = nx; my = ny;
-        kick();
-      }, { passive: true });
     }
   }
 })();
